@@ -1,0 +1,38 @@
+# Dependencies and generated output
+node_modules/
+dist/
+web/dist/
+coverage/
+*.tsbuildinfo
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Payroll data, PostgreSQL exports, and backups
+backups/
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+
+# Downloaded Windows installer dependencies
+installer/windows/cache/
+
+# Logs, temporary files, and operating-system metadata
+*.log
+*.tmp
+*.bak
+*~
+.DS_Store
+Thumbs.db
+
+# Editor and coding-agent local state
+.idea/
+.vscode/
+.claude/
+.codex/
+.agents/

@@ -1,0 +1,188 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ECO Paie: System Design</title><style>
+@page{size:A4;margin:18mm 17mm 18mm}
+:root{--ink:#0f172a;--mut:#52627a;--head:#13294b;--blue:#1d4ed8;--line:#cfdaeb;--soft:#f1f5fb}
+*{box-sizing:border-box}body{margin:0;font:10pt/1.5 -apple-system,"Segoe UI",Arial,sans-serif;color:var(--ink);-webkit-print-color-adjust:exact}
+h1{margin:0;font-size:27pt;line-height:1.15;color:var(--head);letter-spacing:-.01em}h2{margin:0 0 7pt;font-size:16pt;color:var(--head);break-after:avoid}h3{margin:13pt 0 4pt;font-size:11.5pt;color:var(--head);break-after:avoid}
+section{margin-top:22pt}.page{break-before:page;margin-top:0}p{margin:0 0 7pt}ul,ol{margin:0 0 7pt;padding-left:15pt}li{margin:0 0 3pt}
+table{width:100%;margin:5pt 0 9pt;border-collapse:collapse;font-size:9pt;line-height:1.4}th{text-align:left;background:var(--soft);color:var(--head)}th,td{padding:4.5pt 7pt;border:.6pt solid var(--line);vertical-align:top}tr{break-inside:avoid}thead{display:table-header-group}
+code{font:8.8pt ui-monospace,Menlo,monospace;color:#1e3a8a}figure{margin:8pt 0 11pt;break-inside:avoid}figure svg{display:block;width:100%;height:auto}figcaption{margin-top:4pt;color:var(--mut);font-size:8.8pt}
+.lead{font-size:11.5pt;color:var(--mut)}.meta{margin:8pt 0 16pt;color:var(--mut);font-size:9.5pt}.c{text-align:center}
+.tag{display:inline-block;padding:0 5pt;border-radius:4pt;font-size:8.3pt;font-weight:700;white-space:nowrap}.built{background:#d1fae5;color:#065f46}.plan{background:#fef3c7;color:#92400e}
+svg text{font-family:-apple-system,"Segoe UI",Arial,sans-serif;fill:#0f172a}svg .b{font-weight:700;fill:#13294b}svg .m{fill:#52627a}
+.box{fill:#fff;stroke:#9fb3d1;stroke-width:1.2}.hi{fill:#eaf1fe;stroke:#1d4ed8;stroke-width:1.4}.zone{fill:#f6f9fd;stroke:#cfdaeb}.dash{fill:#fff;stroke:#b7791f;stroke-dasharray:5 4}.ln{fill:none;stroke:#52627a;stroke-width:1.4}.dl{stroke:#b7791f;stroke-dasharray:5 4}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#52627a"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#b7791f"/></marker></defs></svg>
+
+<h1>ECO Paie: System Design</h1>
+<p class="meta">Version 1 · 7 December 2026 · Describes the code on branch <code>eco-paie/rebuild</code></p>
+<p class="lead">ECO Paie is a payroll app for one school. It runs on one computer, without internet, and keeps everything in one PostgreSQL database. It can be connected to EcolePOS and ECO Appel later, but depends on neither.</p>
+<p>In this document, <span class="tag built">Built</span> means it exists in the code today and <span class="tag plan">Planned</span> means it does not exist yet.</p>
+
+<section style="margin-top:14pt"><h2>1. Goals and choices</h2>
+<table><thead><tr><th style="width:27%">Goal</th><th>How the design meets it</th></tr></thead><tbody>
+<tr><td>Amounts that can be trusted</td><td>Pay is calculated in one place, inside the database. Screens and payments use that calculation, and yearly reports add up the recorded payments.</td></tr>
+<tr><td>A history users cannot rewrite</td><td>A payment is a frozen copy. A mistake is cancelled with a reason and stays in the records.</td></tr>
+<tr><td>Simple for any school</td><td>Six pages, one installer, no internet. School name, logo, staff prefix, currency and school year are settings.</td></tr>
+<tr><td>Private salaries</td><td>The app only answers on the computer it runs on. Every user has an account and a role.</td></tr>
+<tr><td>Ready to connect later</td><td>Permanent staff identifiers and a list of events are already recorded. Nothing is sent anywhere today.</td></tr>
+</tbody></table>
+<h3>What it does not do</h3>
+<ul><li>It does not calculate payroll taxes or social contributions. Net pay is gross minus advance, school fees and other deductions.</li>
+<li>It does not move money. It records payments that the school makes itself.</li>
+<li>It does not serve several schools from one database, or several computers at once.</li></ul>
+<h3>Contents</h3><table><tbody><tr><td>2. Architecture</td><td class="c">2</td><td>6. Backups, updates and recovery</td><td class="c">6</td></tr><tr><td>3. Data model</td><td class="c">3</td><td>7. Installation, Mac and Windows</td><td class="c">7</td></tr><tr><td>4. Main flows</td><td class="c">4</td><td>8. Connecting to the other ECO apps</td><td class="c">8</td></tr><tr><td>5. Security</td><td class="c">5</td><td>9. Limits and next steps</td><td class="c">8</td></tr></tbody></table></section>
+
+<section class="page"><h2>2. Architecture</h2>
+<figure><svg viewBox="0 0 700 372">
+<rect class="zone" x="8" y="8" width="684" height="266" rx="12"/><text class="m" x="24" y="30" font-size="12">The school’s computer. Nothing here is reachable from the network.</text>
+<rect class="box" x="28" y="80" width="150" height="104" rx="10"/><text class="b" x="103" y="108" font-size="14" text-anchor="middle">Browser</text><text class="m" x="103" y="130" font-size="11.5" text-anchor="middle">React pages</text><text class="m" x="103" y="147" font-size="11.5" text-anchor="middle">Displays and asks,</text><text class="m" x="103" y="163" font-size="11.5" text-anchor="middle">decides nothing</text>
+<path class="ln" d="M178 132H262" marker-end="url(#a)" marker-start="url(#a)"/><text class="m" x="220" y="122" font-size="10.5" text-anchor="middle">HTTP</text><text class="m" x="220" y="150" font-size="10.5" text-anchor="middle">port 4100</text>
+<rect class="hi" x="264" y="62" width="172" height="140" rx="10"/><text class="b" x="350" y="90" font-size="14" text-anchor="middle">ECO Paie server</text><text class="m" x="350" y="112" font-size="11.5" text-anchor="middle">Node and Express</text><text class="m" x="350" y="134" font-size="11.5" text-anchor="middle">Sign-in and roles</text><text class="m" x="350" y="151" font-size="11.5" text-anchor="middle">Checks every request</text><text class="m" x="350" y="168" font-size="11.5" text-anchor="middle">Transactions and log</text><text class="m" x="350" y="185" font-size="11.5" text-anchor="middle">Daily backup</text>
+<path class="ln" d="M436 132H520" marker-end="url(#a)" marker-start="url(#a)"/><text class="m" x="478" y="122" font-size="10.5" text-anchor="middle">SQL</text><text class="m" x="478" y="150" font-size="10.5" text-anchor="middle">port 5432</text>
+<rect class="hi" x="522" y="62" width="150" height="140" rx="10"/><text class="b" x="597" y="90" font-size="14" text-anchor="middle">PostgreSQL 16</text><text class="m" x="597" y="112" font-size="11.5" text-anchor="middle">All data</text><text class="m" x="597" y="134" font-size="11.5" text-anchor="middle">The pay calculation</text><text class="m" x="597" y="151" font-size="11.5" text-anchor="middle">Closed-month rule</text><text class="m" x="597" y="168" font-size="11.5" text-anchor="middle">Frozen payments</text>
+<rect class="box" x="264" y="228" width="172" height="32" rx="8"/><text x="350" y="249" font-size="12" text-anchor="middle">backups/ (last 30 daily)</text><path class="ln" d="M350 202V226" marker-end="url(#a)"/>
+<rect class="dash" x="250" y="314" width="200" height="46" rx="10"/><text class="b" x="350" y="342" font-size="12.5" text-anchor="middle">EcolePOS, ECO Appel</text><path class="ln dl" d="M540 202V337H452" marker-end="url(#o)"/><text class="m" x="552" y="312" font-size="11">Planned: a connector</text><text class="m" x="552" y="328" font-size="11">reads the event list</text>
+<path class="ln" d="M264 244H103V312" marker-end="url(#a)"/><text class="m" x="103" y="331" font-size="11" text-anchor="middle">Copy to a USB drive</text><text class="m" x="103" y="346" font-size="11" text-anchor="middle">(encrypted, automatic)</text>
+</svg><figcaption>Figure 1. One computer, one server, one database. Dashed orange parts do not exist yet.</figcaption></figure>
+<table><thead><tr><th style="width:17%">Part</th><th style="width:33%">Technology</th><th>Why</th></tr></thead><tbody>
+<tr><td>Pages</td><td>React 19, Vite 8, TypeScript. No component library.</td><td>Same look as ECO Appel. Few dependencies to maintain.</td></tr>
+<tr><td>Server</td><td>Node 24.7 or newer, Express 5, Zod 4</td><td>Same language as the pages. Every request is checked before use.</td></tr>
+<tr><td>Database</td><td>PostgreSQL 16, plain SQL migrations</td><td>The key rules are database functions and triggers, so they hold even if the server has a bug.</td></tr>
+<tr><td>Tests</td><td>Vitest against a real PostgreSQL test database</td><td>39 tests cover pay, closing, roles, signatures, reports, backups and restore.</td></tr>
+</tbody></table>
+<h3>The six pages</h3>
+<table><thead><tr><th style="width:17%">Page</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>Tableau de bord</td><td>The first page: this month’s progress, unfinished months, last payments, and reminders about backups for administrators.</td></tr>
+<tr><td>Paie</td><td>Enter advances and deductions, pay one person or a department, sign, print a receipt, cancel, close the month.</td></tr>
+<tr><td>Personnel</td><td>Staff files, raises, departures and returns, each with the month it starts.</td></tr>
+<tr><td>Rapports</td><td>Month, school year or employee. Print, or export for Excel.</td></tr>
+<tr><td>Statistiques</td><td>One school year at a glance: by month, by department, deductions, signatures.</td></tr>
+<tr><td>Paramètres</td><td>School, exchange rate, users, backups, copies on a drive, restore, and the activity log. Everyone can change their own password.</td></tr></tbody></table></section>
+
+<section class="page"><h2>3. Data model</h2>
+<figure><svg viewBox="0 0 700 392">
+<g font-size="11">
+<g><rect class="box" x="10" y="20" width="150" height="62" rx="8"/><text class="b" x="22" y="41" font-size="12.5">departments</text><text class="m" x="22" y="60">name</text></g>
+<g><rect class="hi" x="10" y="146" width="150" height="92" rx="8"/><text class="b" x="22" y="167" font-size="12.5">staff</text><text class="m" x="22" y="186">permanent id (UUID)</text><text class="m" x="22" y="203">staff number, name</text><text class="m" x="22" y="220">job, contract</text></g>
+<g><rect class="box" x="10" y="300" width="150" height="62" rx="8"/><text class="b" x="22" y="321" font-size="12.5">saved_signatures</text><text class="m" x="22" y="340">reused with consent</text></g>
+<g><rect class="box" x="270" y="20" width="160" height="92" rx="8"/><text class="b" x="282" y="41" font-size="12.5">salaries</text><text class="m" x="282" y="60">valid from (month)</text><text class="m" x="282" y="77">base, allowance, school fees</text><text class="m" x="282" y="94">on the payroll: yes or no</text></g>
+<g><rect class="hi" x="270" y="146" width="160" height="126" rx="8"/><text class="b" x="282" y="167" font-size="12.5">payments</text><text class="m" x="282" y="186">frozen name, job, dept.</text><text class="m" x="282" y="203">gross, deductions, net</text><text class="m" x="282" y="220">exchange rate of the day</text><text class="m" x="282" y="237">who paid, and when</text><text class="m" x="282" y="254">cancelled, by whom, why</text></g>
+<g><rect class="box" x="270" y="300" width="160" height="62" rx="8"/><text class="b" x="282" y="321" font-size="12.5">payment_signatures</text><text class="m" x="282" y="340">drawn, reused or imported</text></g>
+<g><rect class="box" x="540" y="20" width="150" height="92" rx="8"/><text class="b" x="552" y="41" font-size="12.5">adjustments</text><text class="m" x="552" y="60">advance</text><text class="m" x="552" y="77">other deduction</text><text class="m" x="552" y="94">note</text></g>
+<g><rect class="hi" x="540" y="164" width="150" height="74" rx="8"/><text class="b" x="552" y="185" font-size="12.5">pay_periods</text><text class="m" x="552" y="204">month</text><text class="m" x="552" y="221">closed, by whom</text></g></g>
+<path class="ln" d="M85 82V144" marker-end="url(#a)"/><path class="ln" d="M85 238V298" marker-end="url(#a)"/><path class="ln" d="M160 170H215V66H268" marker-end="url(#a)"/><path class="ln" d="M160 200H268" marker-end="url(#a)"/><path class="ln" d="M350 272V298" marker-end="url(#a)"/><path class="ln" d="M540 200H432" marker-end="url(#a)"/><path class="ln" d="M615 164V114" marker-end="url(#a)"/><path class="ln" d="M160 157H196V129H520V66H538" marker-end="url(#a)"/>
+</svg><figcaption>Figure 2. Payroll tables. An arrow goes from a record to the records that depend on it.</figcaption></figure>
+<p>Five more tables support the app: <code>school</code> (one row of settings), <code>users</code>, <code>sessions</code>, <code>audit_logs</code> (who did what) and <code>outbox_events</code> (changes for future connections).</p>
+<h3>Rules the database enforces</h3>
+<table><thead><tr><th style="width:33%">Rule</th><th>Effect</th></tr></thead><tbody>
+<tr><td>One calculation: <code>payroll_lines(month)</code></td><td>For someone already paid, it returns the frozen amounts. For the others, it takes the salary in force that month and subtracts that month’s deductions.</td></tr>
+<tr><td>One live payment per person per month</td><td>Two clicks, or two accountants at the same moment, cannot pay someone twice.</td></tr>
+<tr><td>Payments are frozen</td><td>They cannot be edited or deleted, only cancelled once, with a reason.</td></tr>
+<tr><td>A closed month is locked</td><td>It refuses payments, cancellations, deductions, signatures and salary changes until an administrator reopens it.</td></tr>
+<tr><td>Salaries are a timeline</td><td>A raise or a departure is a new dated row. Earlier months keep their own salary.</td></tr>
+<tr><td>The log and the events only grow</td><td>Rows can be added but never changed or removed.</td></tr></tbody></table>
+<h3>Money</h3>
+<p>Amounts are exact decimals, never approximate numbers. Salaries in dollars can also be shown in Congolese francs at the school’s own rate. Dollars remain the stored value, and each payment keeps the rate of its day, so changing the rate never changes an old receipt that has one.</p></section>
+
+<section class="page"><h2>4. Main flows</h2><h3 style="margin-top:0">Paying one person or a department</h3>
+<figure><svg viewBox="0 0 700 330"><g font-size="11.5">
+<rect class="box" x="20" y="10" width="140" height="30" rx="8"/><text class="b" x="90" y="30" text-anchor="middle">Accountant</text><rect class="hi" x="280" y="10" width="140" height="30" rx="8"/><text class="b" x="350" y="30" text-anchor="middle">Server</text><rect class="hi" x="540" y="10" width="140" height="30" rx="8"/><text class="b" x="610" y="30" text-anchor="middle">Database</text>
+<path d="M90 40V318M350 40V318M610 40V318" stroke="#cfdaeb" stroke-width="1.5"/>
+<path class="ln" d="M90 76H348" marker-end="url(#a)"/><text x="220" y="69" text-anchor="middle">Confirms the amounts and rate on screen</text>
+<rect x="344" y="92" width="272" height="180" rx="8" fill="none" stroke="#1d4ed8" stroke-dasharray="4 3"/><rect x="356" y="84" width="190" height="16" fill="#fff"/><text x="364" y="96" font-size="10.5" style="fill:#1d4ed8;font-weight:700">One transaction: all or nothing</text>
+<path class="ln" d="M350 126H608" marker-end="url(#a)"/><text x="480" y="119" text-anchor="middle">Is the month open? Lock this person</text>
+<path class="ln" d="M610 160H352" marker-end="url(#a)"/><text x="480" y="153" text-anchor="middle">Amount calculated now</text>
+<path class="ln" d="M350 194H608" marker-end="url(#a)"/><text x="480" y="187" text-anchor="middle">If identical: payment and signature</text>
+<path class="ln" d="M350 228H608" marker-end="url(#a)"/><text x="480" y="221" text-anchor="middle">Log entry and event</text>
+<text class="m" x="480" y="256" text-anchor="middle">For a department: repeat for each person</text>
+<path class="ln" d="M350 300H92" marker-end="url(#a)"/><text x="220" y="293" text-anchor="middle">Recorded, or nobody paid and why</text></g></svg>
+<figcaption>Figure 3. The server compares what was confirmed with what is true now. A difference stops the payment.</figcaption></figure>
+<p>For one person, the employee signs on screen, reuses a saved signature, or signs later. A receipt always says which. A department is recorded as “to be signed”, and the <b>À signer</b> filter lists who still has to sign.</p>
+<h3>Life of a month</h3>
+<figure><svg viewBox="0 0 700 98"><g font-size="12"><rect class="box" x="10" y="26" width="180" height="50" rx="10"/><text class="b" x="100" y="47" text-anchor="middle">Open</text><text class="m" x="100" y="65" text-anchor="middle" font-size="11">deductions, then payments</text><rect class="box" x="262" y="26" width="180" height="50" rx="10"/><text class="b" x="352" y="47" text-anchor="middle">Checked</text><text class="m" x="352" y="65" text-anchor="middle" font-size="11">unpaid, unsigned, unbalanced</text><rect class="hi" x="510" y="26" width="180" height="50" rx="10"/><text class="b" x="600" y="47" text-anchor="middle">Closed</text><text class="m" x="600" y="65" text-anchor="middle" font-size="11">nothing can change</text></g><path class="ln" d="M190 51H260" marker-end="url(#a)"/><path class="ln" d="M442 51H508" marker-end="url(#a)"/><path class="ln" d="M600 26V10H100V24" marker-end="url(#a)"/><rect x="250" y="2" width="204" height="16" fill="#fff"/><text class="m" x="352" y="14" font-size="11" text-anchor="middle">administrator reopens, with a reason</text></svg>
+<figcaption>Figure 4. The checks warn but do not block. The administrator decides whether to close.</figcaption></figure>
+<h3>Moving from the old app</h3>
+<p>A one-time import reads the old file without changing it. It only fills an empty database and cancels itself if any month’s totals differ. Old payments that do not balance are kept as they were and marked. Anything recorded in the old app after the import does not follow.</p></section>
+
+<section class="page"><h2>5. Security</h2>
+<table><thead><tr><th>Action</th><th class="c" style="width:17%">Administrator</th><th class="c" style="width:17%">Accountant</th><th class="c" style="width:17%">Read only</th></tr></thead><tbody>
+<tr><td>See pay, staff, reports and statistics</td><td class="c">Yes</td><td class="c">Yes</td><td class="c">Yes</td></tr>
+<tr><td>Enter deductions, pay, collect signatures</td><td class="c">Yes</td><td class="c">Yes</td><td class="c">No</td></tr>
+<tr><td>Manage staff and salaries</td><td class="c">Yes</td><td class="c">Yes</td><td class="c">No</td></tr>
+<tr><td>Cancel a payment, close or reopen a month</td><td class="c">Yes</td><td class="c">No</td><td class="c">No</td></tr>
+<tr><td>School, exchange rate, users, backups, log</td><td class="c">Yes</td><td class="c">No</td><td class="c">No</td></tr></tbody></table>
+<table><thead><tr><th style="width:30%">Risk</th><th>Protection</th></tr></thead><tbody>
+<tr><td>Someone on the school network</td><td>The server listens only on the computer itself (127.0.0.1).</td></tr>
+<tr><td>A harmful website open in the same browser</td><td>Requests must come from ECO Paie’s own pages. The session cookie is unreadable by scripts and never sent from other sites.</td></tr>
+<tr><td>Guessed or stolen passwords</td><td>At least 12 characters, stored with Argon2id. Five failures lock the account for 15 minutes. A password given by an administrator must be changed at first sign-in.</td></tr>
+<tr><td>An unattended computer</td><td>Sign-out after 60 minutes without activity, and 12 hours at most.</td></tr>
+<tr><td>A bug in the server</td><td>The server uses a limited database account that cannot delete payments or change the log. Triggers guard the rest.</td></tr>
+<tr><td>A lost or stolen backup drive</td><td>Copies are encrypted with AES-256-GCM. The key comes from the recovery password through Argon2id. A changed or damaged copy is refused.</td></tr>
+<tr><td>A restore by the wrong person</td><td>Only an administrator, with their password again, and only on the computer itself. A new installation without accounts needs only the recovery password.</td></tr>
+<tr><td>A disputed action</td><td>The log names the person, the time and the change.</td></tr></tbody></table>
+<h3>Remaining risks</h3>
+<ul><li><b>Access to the computer’s own session.</b> On a Mac, PostgreSQL installed by Homebrew accepts local programs without a password. Anyone signed in to that Mac, under any account, can reach the data directly. Use a password on the computer and turn on disk encryption.</li>
+<li><b>Backups on the computer itself are not encrypted.</b> The key for the drives is also kept there, so that copies can run alone. Encryption protects the drives, not the computer.</li>
+<li><b>A lost recovery password cannot be replaced.</b> The copies made with it stay closed. Keep the printed sheet in a safe, away from the drive.</li>
+<li><b>The log is not proof against the computer’s owner.</b> It protects against users of the app, not against someone who controls the database.</li></ul></section>
+
+<section class="page"><h2>6. Backups, updates and recovery</h2>
+<table><thead><tr><th style="width:30%">Event</th><th>What happens</th></tr></thead><tbody>
+<tr><td>Every day the app is open</td><td>One automatic backup. Each file is checked after writing, and the last 30 are kept.</td></tr>
+<tr><td>Before an update changes the database</td><td>A separate backup. A change that fails is undone completely.</td></tr>
+<tr><td>A chosen drive is plugged in</td><td>The newest backup is encrypted, copied, read back and checked, without any click. The last 30 are kept on each drive. After three days without a copy, the dashboard reminds the administrator.</td></tr>
+<tr><td>Restoring</td><td>With buttons: choose a copy, type the recovery password, compare it with the current data, confirm. Current data is saved first and can be brought back for seven days. A failed restore changes nothing.</td></tr>
+<tr><td>The computer is lost or breaks</td><td>Install ECO Paie on another computer, plug in the drive, and click « Restaurer mes données ». <b>This needs a drive kept apart from the computer, and the recovery password.</b> Payments made after the last copy are lost.</td></tr></tbody></table>
+<h3>What is on the drive</h3>
+<p>The folder <code>ECO Sauvegardes/ECO Paie</code> holds one <code>.ecopaie</code> file per copy, and <code>disque.json</code>, which identifies the drive. Other files on the drive are never touched.</p>
+<table><thead><tr><th style="width:30%">Part of a copy</th><th style="width:15%">Size</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>Format name</td><td>8 bytes</td><td><code>ECOPAIE1</code>. Recognises the file and its version.</td></tr>
+<tr><td>Salt</td><td>16 bytes</td><td>Makes the key unique. Argon2id uses 64 MiB of memory and 3 passes, so guessing passwords is slow.</td></tr>
+<tr><td>Password check</td><td>16 bytes</td><td>Tells a wrong password from a damaged file.</td></tr>
+<tr><td>Random start value</td><td>12 bytes</td><td>New for every copy.</td></tr>
+<tr><td>The backup</td><td>Variable</td><td>Encrypted with AES-256-GCM.</td></tr>
+<tr><td>Seal</td><td>16 bytes</td><td>Detects any change, also in the parts above.</td></tr></tbody></table>
+<h3>Rules that keep it safe</h3>
+<ul><li>A copy gets its final name only after it has been read back and opened. An unplugged drive never leaves a false copy.</li>
+<li>A restore replaces everything in one transaction, then signs everyone out.</li>
+<li>A restored computer does not write to the drive until an administrator chooses it there. Two computers must not run the same payroll.</li>
+<li>A copy from a newer version is refused, with the advice to update first. An older one is updated after the restore.</li></ul>
+<p>ECO Appel and EcolePOS could use the same method, each with its own folder on the same drive.</p></section>
+
+<section class="page"><h2>7. Installation</h2>
+<h3 style="margin-top:0">Mac <span class="tag built">Built</span></h3>
+<p>One file to double-click installs, updates or repairs the app. It adds Node and PostgreSQL through Homebrew if they are missing, prepares the database, and creates an ECO Paie icon that starts the app and opens the browser.</p>
+<h3>Windows <span class="tag built">Built</span></h3>
+<p>One <code>.exe</code> contains everything, so a school needs neither internet nor technical knowledge. It still has to be tried on a real PC.</p>
+<figure><svg viewBox="0 0 700 176"><g font-size="11.5"><rect class="box" x="10" y="38" width="150" height="100" rx="10"/><text class="b" x="85" y="62" text-anchor="middle" font-size="13">ECO-Paie-Setup.exe</text><text class="m" x="85" y="84" text-anchor="middle">Node</text><text class="m" x="85" y="101" text-anchor="middle">PostgreSQL 16</text><text class="m" x="85" y="118" text-anchor="middle">ECO Paie, ready built</text><path class="ln" d="M160 88H228" marker-end="url(#a)"/><rect class="zone" x="230" y="8" width="460" height="160" rx="12"/>
+<rect class="box" x="246" y="26" width="206" height="56" rx="8"/><text class="b" x="349" y="49" text-anchor="middle">Program Files\ECO Paie</text><text class="m" x="349" y="67" text-anchor="middle">programs, replaced by updates</text>
+<rect class="box" x="246" y="96" width="206" height="56" rx="8"/><text class="b" x="349" y="119" text-anchor="middle">ProgramData\ECO Paie</text><text class="m" x="349" y="137" text-anchor="middle">data and backups, always kept</text>
+<rect class="box" x="468" y="26" width="206" height="56" rx="8"/><text class="b" x="571" y="49" text-anchor="middle">Started by Windows</text><text class="m" x="571" y="67" text-anchor="middle">database service and app task</text>
+<rect class="box" x="468" y="96" width="206" height="56" rx="8"/><text class="b" x="571" y="119" text-anchor="middle">ECO Paie shortcut</text><text class="m" x="571" y="137" text-anchor="middle">opens the browser</text></g></svg><figcaption>Figure 5. Windows installation.</figcaption></figure>
+<table><thead><tr><th style="width:27%">Choice</th><th>Reason</th></tr></thead><tbody>
+<tr><td>Its own PostgreSQL, on its own port</td><td>It cannot disturb EcolePOS or another database on the same PC. Local connections require a password.</td></tr>
+<tr><td>A service and a startup task</td><td>The database is a Windows service. The app is a scheduled task that Windows checks every minute, so it runs before anyone signs in and returns after a crash.</td></tr>
+<tr><td>The browser, not Electron</td><td>Same pages as on the Mac, and a smaller installer with less to keep updated.</td></tr>
+<tr><td>Data kept apart from programs</td><td>Updating or uninstalling never deletes payroll data.</td></tr></tbody></table>
+<p><b>Tested</b> in a Windows 11 virtual machine on 7 and 8 December 2026, mostly with silent installs: install, update, uninstall and reinstall without internet, restart, payment, backup, restore, a killed app, ports already in use, encrypted copies and restore with virtual drives, power cuts right after installing, and no access to the data without administrator rights.</p>
+<p><b>Not tested yet:</b> the pages in a Windows browser, a real PC, a real USB drive, Windows 10, the installer’s windows, printing, a PC that lacks the Microsoft runtime, and a PC running EcolePOS.</p>
+<h3>Decision needed for Windows</h3><p>Should the installer be signed? A certificate costs money each year. Without one, Windows shows a warning about an unknown publisher.</p></section>
+
+<section class="page"><h2>8. Connecting to the other ECO apps <span class="tag plan" style="vertical-align:3pt">Planned</span></h2>
+<p>Each app keeps its own database and never opens another app’s database. They exchange small messages instead, so one app can stop or change without breaking the others.</p>
+<figure><svg viewBox="0 0 700 190"><g font-size="11.5"><rect class="box" x="10" y="50" width="170" height="80" rx="10"/><text class="b" x="95" y="76" text-anchor="middle" font-size="13">EcolePOS</text><text class="m" x="95" y="97" text-anchor="middle">students, school fees,</text><text class="m" x="95" y="113" text-anchor="middle">cash desk</text><rect class="hi" x="265" y="50" width="170" height="80" rx="10"/><text class="b" x="350" y="76" text-anchor="middle" font-size="13">ECO Paie</text><text class="m" x="350" y="97" text-anchor="middle">staff, salaries,</text><text class="m" x="350" y="113" text-anchor="middle">payments</text><rect class="box" x="520" y="50" width="170" height="80" rx="10"/><text class="b" x="605" y="76" text-anchor="middle" font-size="13">ECO Appel</text><text class="m" x="605" y="105" text-anchor="middle">attendance</text></g>
+<path class="ln dl" d="M265 74H182" marker-end="url(#o)"/><path class="ln dl" d="M180 108H263" marker-end="url(#o)"/><path class="ln dl" d="M435 90H518" marker-end="url(#o)"/><text class="m" x="222" y="30" font-size="11" text-anchor="middle">salary totals paid, as an expense</text><path d="M222 35V70" stroke="#cfdaeb"/><text class="m" x="222" y="158" font-size="11" text-anchor="middle">fees owed by children of staff</text><path d="M222 112V145" stroke="#cfdaeb"/><text class="m" x="477" y="30" font-size="11" text-anchor="middle">staff list, without salaries</text><path d="M477 35V86" stroke="#cfdaeb"/></svg><figcaption>Figure 6. Possible exchanges. None is built or agreed yet.</figcaption></figure>
+<h3>What is ready</h3>
+<ul><li>Every staff member has a permanent identifier that is never reused.</li><li>The school has an empty field for its shared ECO identifier.</li>
+<li>Payments, cancellations, closings and staff changes are written to <code>outbox_events</code> in the same transaction as the change. They hold identifiers, dates and amounts, never names or signatures.</li></ul>
+<h3>What is missing</h3>
+<p>A connector that sends events in order and tries again after a failure, an agreed message format, and authentication between apps. Individual pay should not leave ECO Paie: only totals are needed for accounting.</p></section>
+
+<section><h2>9. Limits and next steps</h2>
+<table><thead><tr><th style="width:30%">Today’s limit</th><th>When it matters, and what would change</th></tr></thead><tbody>
+<tr><td>One computer</td><td>If two people must work at once on different computers. It would need encrypted connections (HTTPS) and a review of the network protections.</td></tr>
+<tr><td>French only</td><td>If a school works in another language. Texts would move out of the pages.</td></tr>
+<tr><td>No taxes or contributions</td><td>If the school must declare them. The rules must come from the school’s accountant, with dates of validity.</td></tr>
+<tr><td>Copies only on drives</td><td>If the school burns or is robbed with its drives inside. Keep one drive elsewhere, or add an encrypted copy on the internet later.</td></tr></tbody></table>
+<h3>Proposed order</h3><ol><li>Windows installer tried on a real PC, with EcolePOS if they will share it.</li><li>Trial with one school for a full month, including a restore exercise.</li><li>Stop using the old app, after a fresh import if needed.</li><li>First connection, probably salary totals to EcolePOS.</li></ol></section>
+</body></html>

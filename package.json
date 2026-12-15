@@ -1,0 +1,21 @@
+{
+  "name": "eco-paie",
+  "private": true,
+  "description": "ECO Paie — paie du personnel scolaire. Une application, une base, prête à être connectée.",
+  "type": "module",
+  "engines": { "node": ">=24.7" },
+  "workspaces": ["api", "web"],
+  "scripts": {
+    "db:bootstrap": "sh api/scripts/db-bootstrap.sh",
+    "db:migrate": "npm run migrate --workspace api",
+    "db:restore": "npm run restore --workspace api --",
+    "user:reset": "npm run user:reset --workspace api --",
+    "dev": "npm run dev --workspace api & npm run dev --workspace web; wait",
+    "build": "npm run build --workspace web",
+    "start": "npm run build && npm run start --workspace api",
+    "start:network": "npm run start:network --workspace api",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspace api"
+  },
+  "devDependencies": { "@types/node": "^26.6.11", "typescript": "^7.0.2", "vitest": "^5.1.2" }
+}
